@@ -6,7 +6,9 @@
 
 When the same player keeps winning, is it their strategy, the cards they drew or where they started on the board? I simulated games of Business Empire to decide which cards and starting positions deserved a closer look at the next playtest.
 
-The toughest computer opponent turned out to be **Hard**, a bot with hand-tuned rules. It won **61.3%** of its games. **Expert**, which used a learned scoring model, won **39.8%**. Each played 400 games against three Medium opponents, rotating through every seat on the same seeds.
+I originally tested each bot from a fixed seat. That made it hard to tell whether a bot was good or just getting a good starting position. I [changed the benchmark](bot-ml/reports/benchmark-audit.md) so each of five policies played 400 games against three Medium bots, rotating through all four seats on the same seeds.
+
+**Hard** won 61.3% of its games and **Expert** won 39.8%. Hard uses rules with adjustable weights. Expert scores legal moves with a linear model. The [optimizer](bot-ml/source-snapshot/be-bot-optimize.ts) uses random search to tune both.
 
 ## Try a small tournament
 
@@ -40,13 +42,13 @@ For a visual walkthrough, launch the [Streamlit app](app/streamlit_demo.py).
 
 **Card strength.** The data includes 56 businesses across seven industries. A ridge regression cut mean absolute error by about 9.4% compared with predicting the mean. Its out-of-fold R² was only 0.0905. With 56 examples and noisy simulation outcomes, I’d use the model to flag unusual cards for review and check those cards in playtests.
 
-**Opponent difficulty.** My first benchmark always put the target bot in the same seat. That made it difficult to separate strategy from starting position. The [benchmark audit](bot-ml/reports/benchmark-audit.md) explains the fix and why unrestricted random play became a diagnostic check.
+**Opponent difficulty.** Comparing each bot against Medium in the same seat shows how much its decisions changed the score. I kept unrestricted random play as a diagnostic check. If random moves consistently beat Medium, I’d investigate the game rules and the benchmark before trusting the rankings.
 
 | Bot policy | Win rate | Average score | Score gain over Medium in the same seat |
 |---|---:|---:|---:|
 | Medium · baseline | 25.0% | 27.15 | — |
 | Hard · tuned rules | 61.3% | 35.66 | +8.51 |
-| Expert · learned scoring model | 39.8% | 29.52 | +2.37 |
+| Expert · linear scoring model | 39.8% | 29.52 | +2.37 |
 
 For this version of the game, I’d choose Hard as the strongest opponent. The [benchmark report](bot-ml/reports/bot-ml-summary.md) also includes average rank, invalid actions and game length.
 
