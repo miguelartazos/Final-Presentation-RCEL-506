@@ -1,159 +1,117 @@
-# Business Empire — Data Science Final Submission
+# Business Empire · Simulating a 93-card strategy game
 
-**Course:** RCEL 506 — Data Science  
-**Author:** Miguel Artazos  
-**Term:** Spring 2026
+**Miguel Artazos** · Rice University · RCEL 506 — Data Science · Spring 2026 · Final submission
 
-A data science project that uses card data, seeded simulations, ridge regression, and bot benchmarks to find balance problems before physical playtesting.
+[Analysis notebook](notebooks/final_pipeline.ipynb) · [Results](reports/balance_summary.md) · [Bot benchmark](bot-ml/reports/bot-ml-summary.md) · [Slide deck](slides/Business_Empire_Final_v3.pptx) · [OWLET report](reports/owlet/owlet_performance_evaluation.pdf)
 
-## Business problem
+When the same player keeps winning, is it their strategy, the cards they drew or where they started on the board? I simulated games of Business Empire to decide which cards and starting positions deserved a closer look at the next playtest.
 
-Manual game balancing does not scale. A team designing a 93-card strategy game cannot manually playtest every interaction between cards, strategies, draw orders, board positions, and bot opponents. The combinatorial test surface is too large to cover before the next physical playtest.
+The toughest computer opponent turned out to be **Hard**, a bot with hand-tuned rules. It won **61.3%** of its games. **Expert**, which used a learned scoring model, won **39.8%**. Each played 400 games against three Medium opponents, rotating through every seat on the same seeds.
 
-The business goal is to make balance decisions earlier. Instead of waiting for many physical playtests, the project uses repeatable simulations and simple models to identify cards, board positions, and bot policies that need review.
+## Try a small tournament
 
-## Approach
-
-1. **Real card data** — 93 parsed card markdown files become a structured DataFrame with derived features (ROI, payback, complexity).
-2. **Simulation metrics** — a seeded Monte Carlo tournament produces `win_bias` labels and starting-zone win rates. Model outputs are compared against these simulated outcomes.
-3. **Machine learning** — a ridge-regression model estimates card strength, and an expert linear scorer ranks legal actions for the playable bot. Both models are small enough to explain.
-
-## Key results — naive baseline vs final
-
-| Metric | Naive baseline | Final | Source |
-|---|---|---|---|
-| Card surrogate MAE on `win_bias` | 0.0180 (mean predictor) | 0.0163 (ridge OOF) | `reports/balance_summary.md` |
-| Card surrogate R² (OOF) | 0.0000 | 0.0905 | same |
-| Board zone gap (lower better) | 0.3067 | 0.1484 (−52%) | `reports/board_balance_report.json` |
-| Weakest-zone win rate (higher better) | 0.3333 | 0.4516 | same |
-| Bot win rate — medium (naive baseline) | 25.0% | — | `bot-ml/reports/bot-ml-summary.md` |
-| Bot win rate — hard tuned heuristic | — | 61.3% (+8.51 score lift) | same |
-| Bot win rate — expert ML scorer | — | 39.8% (+2.37 score lift) | same |
-
-## How to reproduce
-
-From the repo root:
+From the repository root on macOS or Linux, create a Python environment and run the [command-line demo](src/live_smoke_demo.py).
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python src/live_smoke_demo.py --strategy-count 4 --n-simulations 1 --base-seed 20260401
 ```
 
-Then any of:
+The JSON output includes the strategies, seed, runtime, balance score and largest deviation. Increase `--n-simulations` to 10 while holding the seed and strategies fixed. How much do the results move? This small run checks the Python simulator. The 400-game bot comparison comes from a separate [TypeScript benchmark](bot-ml/source-snapshot/be-bot-selfplay.ts).
+
+For a visual walkthrough, launch the [Streamlit app](app/streamlit_demo.py).
 
 ```bash
-# 1. Main analysis notebook
+.venv/bin/python -m streamlit run app/streamlit_demo.py
+```
+
+**Balance demo** runs a seeded simulation. **Card gallery** pairs 61 [card thumbnails](app/streamlit_assets/cards/) with metadata from the [93-card dataset](data/cards_dataset.csv).
+
+## What changed when I tested the design
+
+| Question | Baseline | Result | Evidence |
+|---|---:|---:|---|
+| How far apart were the strongest and weakest starting zones? | 30.67 percentage points | 14.84 points | [Board report](reports/board_balance_report.json) |
+| How often did the weakest starting zone win? | 33.33% | 45.16% | [Balance summary](reports/balance_summary.md) |
+| How accurately could a model estimate card `win_bias`? Lower mean absolute error is better. | 0.0180 | 0.0163 | [Model report](reports/card_strength_model_report.json) |
+
+**Board design.** The candidate board reduced the simulated starting-zone gap by about 52%. The weakest zone also changed from Barrio Comercial to Plaza Central. I’d test both zones with human players before settling on the layout.
+
+**Card strength.** The data includes 56 businesses across seven industries. A ridge regression cut mean absolute error by about 9.4% compared with predicting the mean. Its out-of-fold R² was only 0.0905. With 56 examples and noisy simulation outcomes, I’d use the model to flag unusual cards for review and check those cards in playtests.
+
+**Opponent difficulty.** My first benchmark always put the target bot in the same seat. That made it difficult to separate strategy from starting position. The [benchmark audit](bot-ml/reports/benchmark-audit.md) explains the fix and why unrestricted random play became a diagnostic check.
+
+| Bot policy | Win rate | Average score | Score gain over Medium in the same seat |
+|---|---:|---:|---:|
+| Medium · baseline | 25.0% | 27.15 | — |
+| Hard · tuned rules | 61.3% | 35.66 | +8.51 |
+| Expert · learned scoring model | 39.8% | 29.52 | +2.37 |
+
+For this version of the game, I’d choose Hard as the strongest opponent. The [benchmark report](bot-ml/reports/bot-ml-summary.md) also includes average rank, invalid actions and game length.
+
+## How the analysis works
+
+1. The [card parser](src/card_parser.py) turns card definitions into a table with features such as return on investment, payback and complexity. The repository includes a [CSV snapshot](data/cards_dataset.csv) so the simulator can run without the original card markdown files.
+2. The [Python engine](src/game_engine_v3.py) runs seeded Monte Carlo tournaments. The [balance pipeline](src/run_balance_pipeline.py) tracks starting-zone win rates and estimates how much each card is associated with winning.
+3. The [analysis notebook](notebooks/final_pipeline.ipynb) loads the saved results, then repeats the ridge calculation on a smaller run. It standardizes the features, solves the regularized least-squares equations, evaluates predictions across five held-out folds and compares different values of the regularization parameter α.
+4. The playable app uses a separate [10-feature linear model](bot-ml/artifacts/optimized-expert-model.json). The engine lists legal moves and the model ranks them. A coefficient such as `actionIncome = +0.88` is a weight on a standardized feature, so its value describes how income affects the score for a move.
+
+<details>
+<summary>Run the notebook, tests and course deliverables</summary>
+
+Use the environment from the quick start.
+
+```bash
 .venv/bin/jupyter lab notebooks/final_pipeline.ipynb
 
-# 2. Fast simulation check
-.venv/bin/python3 src/live_smoke_demo.py
+# Focused checks
+.venv/bin/python -m unittest discover -s src/tests -t src -p test_ml_balance_model.py -v
+.venv/bin/python -m unittest discover -s src/tests -t src -p test_game_engine_v3.py -v
+.venv/bin/python -m unittest discover -s src/tests -t src -p test_board_evaluator.py -v
 
-# 3. Focused tests
-.venv/bin/python3 -m unittest discover -s src/tests -t src -p test_ml_balance_model.py -v
-.venv/bin/python3 -m unittest discover -s src/tests -t src -p test_game_engine_v3.py -v
-.venv/bin/python3 -m unittest discover -s src/tests -t src -p test_board_evaluator.py -v
+# Full Python suite
+.venv/bin/python -m unittest discover -s src/tests -t src
 
-# 3b. Optional full discovery suite
-.venv/bin/python3 -m unittest discover -s src/tests -t src
+# Regenerate the OWLET report under src/outputs/owlet-audit/
+.venv/bin/python src/build_owlet_audit.py
 
-# 4. Open the slide deck
-# The final PPTX is committed directly.
+# Open the 12-slide deck on macOS
 open slides/Business_Empire_Final_v3.pptx
-
-# 5. Streamlit app
-.venv/bin/python3 -m streamlit run app/streamlit_demo.py
-
-# 6. Regenerate the OWLET PDF
-.venv/bin/python3 src/build_owlet_audit.py
 ```
 
-## Streamlit app
+The [OWLET PDF](reports/owlet/owlet_performance_evaluation.pdf) and [ternary chart](reports/owlet/owlet_managerial_balance_ternary.png) are checked in. The [bot directory](bot-ml/) contains the reports, optimized policies and a TypeScript source snapshot from the Expo app. Reproducing that benchmark end to end requires the full app.
 
-The Streamlit app provides a quick way to run the simulator and inspect the card artwork. It has two tabs:
+**Streamlit Cloud.** The course deployment is private. It uses this repository’s `main` branch, [app/streamlit_demo.py](app/streamlit_demo.py) as the entry point and [app/requirements.txt](app/requirements.txt) for dependencies.
 
-- **Balance demo:** runs the same seeded simulator used by `src/live_smoke_demo.py`.
-- **Card gallery:** shows 61 compressed card thumbnails joined to `data/cards_dataset.csv` metadata.
+</details>
 
-Run locally:
+<details>
+<summary>Slide-by-slide evidence and a note on the card search</summary>
 
-```bash
-.venv/bin/python3 -m streamlit run app/streamlit_demo.py
-```
-
-Streamlit Cloud deployment:
-
-- Repository: this GitHub repo.
-- Branch: `main`.
-- Entrypoint: `app/streamlit_demo.py`.
-- Dependency file: `app/requirements.txt`.
-- Sharing: private app.
-
-## Cross-reference: every deck claim → source file
-
-| Slide | Claim | Source file |
+| Slide | Claim | Source |
 |---|---|---|
-| 5 | 93 cards, 56 businesses, 7 industries | `data/cards_dataset.csv` |
-| 8 | Naive MAE 0.0180, Ridge OOF MAE 0.0163, R² 0.0905 | `reports/balance_summary.md` |
-| 9 | Zone gap 0.3067 → 0.1484, weakest-zone win 0.333 → 0.452 | `reports/board_balance_report.json` |
-| 9 | 0 card edits accepted (145 candidates evaluated) | `reports/search_trace.csv` |
-| 10 | Bot ML coefficients (actionIncome +0.88, actionVP +0.83, actionCost −0.63) | `bot-ml/artifacts/optimized-expert-model.json` |
-| 11 | Hard 61.3%, Expert 39.8%, Medium 25.0% | `bot-ml/reports/bot-ml-summary.md` |
+| 5 | 93 cards, 56 businesses, seven industries | [Card data](data/cards_dataset.csv) |
+| 7 | Seeded strategy matchups | [Tournament matrix](slides/slide7_seeded_tournament_matrix.png) |
+| 8 | Mean baseline MAE 0.0180, ridge out-of-fold MAE 0.0163 and R² 0.0905 | [Summary](reports/balance_summary.md) |
+| 9 | Zone gap 0.3067 → 0.1484 and weakest-zone win rate 0.3333 → 0.4516 | [Board report](reports/board_balance_report.json) |
+| 9 | Final summary records zero recommended card edits | [Summary JSON](reports/balance_summary.json) and [search trace](reports/search_trace.csv) |
+| 10 | Standardized action weights for income (+0.88), victory points (+0.83) and cost (−0.63) | [Expert scorer](bot-ml/artifacts/optimized-expert-model.json) |
+| 11 | Hard 61.3%, Expert 39.8%, Medium 25.0% | [Bot results](bot-ml/reports/bot-ml-summary.md) |
 
-## Model notes
+**Data note.** The original submission referred to 145 candidate edits. The checked-in trace contains 144 data rows plus a header. Those rows cover 104 estimates and 40 confirmation checks, with one confirmation marked `accepted=True`. The final summary lists no accepted card changes and an unchanged balance score of 0.1726. The two files disagree on acceptance, so the number of distinct edits that passed needs verification against a single run.
 
-- **R² = 0.0905 is modest.** Ridge is a diagnostic surrogate on N=56 with high simulation noise, not an acceptance gate. The MAE improvement of 9.4% over the naive mean is the baseline-comparison result.
-- **No reported ML metric is perfect.** The presentation uses out-of-fold metrics, not the optimistic full-fit score. A perfect R² near `1.0` would be a warning sign on this dataset.
-- **Bot coefficients are standardized weights, not accuracy.** For example, `actionIncome = +0.88` means income strongly increases the action score after normalization; it is not a model score of 88%.
-- **Ridge alpha is testable live.** `notebooks/final_pipeline.ipynb` includes an alpha-sensitivity table so the regularization trade-off can be shown by changing the grid.
-- **0 card edits accepted is intentional.** `reports/search_trace.csv` shows 145 candidates evaluated and rejected. The optimizer rejected edits that did not hold up during confirmation runs.
-- **The hard tuned heuristic (+8.51 score lift) outperforms the expert ML scorer (+2.37 score lift).** Both beat the medium baseline. On small-sample action ranking with well-engineered domain features, search beats parametric models.
+</details>
 
-## Repository map
+<details>
+<summary>Repository guide</summary>
 
-```
-Final-Presentation-RCEL-506/
-├── README.md                          this file
-├── requirements.txt
-├── slides/
-│   ├── Business_Empire_Final_v3.pptx  12 slides, regenerated with coefficient interpretation slide
-│   └── card_asset_contact_sheet.png
-├── notebooks/
-│   └── final_pipeline.ipynb           main analysis notebook (ridge by hand, OOF, coefficient interpretation)
-├── src/                               supporting modules + tests
-│   ├── card_parser.py
-│   ├── game_engine_v3.py
-│   ├── ml_balance_model.py
-│   ├── balance_optimizer.py
-│   ├── board_*.py
-│   ├── run_balance_pipeline.py
-│   ├── live_smoke_demo.py
-│   ├── build_owlet_audit.py
-│   └── tests/
-├── data/
-│   └── cards_dataset.csv
-├── app/                               Streamlit app
-│   ├── streamlit_demo.py
-│   ├── requirements.txt
-│   └── streamlit_assets/cards/        61 compressed card thumbnails
-├── bot-ml/                            selected bot ML files from the playable app
-│   ├── README.md
-│   ├── reports/                       benchmark reports and decision notes
-│   ├── artifacts/                     optimized policy and ML model JSONs
-│   └── source-snapshot/               TypeScript files for the bot decision code
-├── reports/                           generated artifacts the deck references
-│   ├── balance_summary.md
-│   ├── balance_summary.json
-│   ├── board_balance_report.json
-│   ├── card_strength_model_report.json
-│   ├── search_trace.csv
-│   └── owlet/                         the OWLET deliverable (PDF + ternary chart)
-```
+| Path | Contents |
+|---|---|
+| [src/](src/) | Card parsing, game engine, board evaluation, optimization, regression and the [test suite](src/tests/) |
+| [notebooks/](notebooks/) | Main analysis, coefficient interpretation and regularization sensitivity |
+| [data/](data/) and [app/](app/) | Parsed cards, artwork and Streamlit demo |
+| [bot-ml/](bot-ml/) | [Decision rules](bot-ml/reports/bot-decision-basis.md), [source snapshot](bot-ml/source-snapshot/) and [trained weights](bot-ml/artifacts/) |
+| [reports/](reports/) and [slides/](slides/) | Saved results, OWLET deliverable, presentation and [card contact sheet](slides/card_asset_contact_sheet.png) |
 
-## Where the actual ML is
-
-Two places contain the machine learning work:
-
-1. **`notebooks/final_pipeline.ipynb`**: report metrics are loaded first, then a smaller recompute repeats the ridge-regression method on standardized features (`(X.T X + αI)^{-1} X.T y`), 5-fold out-of-fold cross-validation, and coefficient interpretation table with business meaning.
-2. **`bot-ml/artifacts/optimized-expert-model.json`**: a 10-feature standardized linear scorer that ranks legal candidate actions inside the playable Expo app. Coefficients shown on slide 10 of the deck.
-
-Both models are intentionally simple because the dataset is small and the results need to be explainable.
+</details>
